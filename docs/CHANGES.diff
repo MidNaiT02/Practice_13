@@ -1,0 +1,176 @@
+diff --git a/AGENTS.md b/AGENTS.md
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -1,5 +1,5 @@
+ ## Project
+-Smart Campus room availability checker; one room, fictional data.
++Smart Campus room availability checker; multi-room catalog with filtering, fictional data.
+
+ ## Constraints
+-Preserve AC1-AC6 strictly; no backend, login or booking creation.
++Preserve AC1-AC6 and F1-F5 strictly; no backend, login or booking creation.
+ - AC1: Reject start >= end and requests in the past.
+ - AC2: Enforce maximum duration of 120 minutes (exactly 120 is allowed).
+ - AC3: Reject a blocked room.
+ - AC4: Reject overlaps; allow bookings that only touch at endpoints.
+ - AC5: Return Available/Unavailable without mutating booking data (no push/splice/sort).
+ - AC6: Preserve clear UI feedback on desktop and mobile.
++- F1: Filter rooms by minimum capacity (attendees).
++- F2: Filter rooms by required equipment (room must have all selected items).
++- F3: Blocked rooms are never reported as available, even when they match filters.
++- F4: Display a clear empty state when no rooms match the selected filters.
++- F5: Changing the selected room automatically refreshes availability based on that room's bookings.
+
+ ## Engineering rules
+ Prefer pure functions and minimal changes; use at most 2 justified patterns.
+ Do not mutate booking fixtures; keep responsive UI feedback.
+
+ ## Verification
+-Run existing tests and add focused regression tests.
++Run `npm test` (alias for `npx vitest run`) to execute the full suite.
++Run `npm run verify` to run lint, typecheck, tests, and build in one pass.
+ Report changed files, rationale and test evidence.
+diff --git a/package.json b/package.json
+--- a/package.json
++++ b/package.json
+@@ -6,9 +6,11 @@
+   "scripts": {
+     "dev": "vite",
+     "build": "vite build",
+     "lint": "eslint .",
++    "test": "vitest run",
+     "preview": "vite preview",
+-    "typecheck": "tsc --noEmit -p tsconfig.app.json"
++    "typecheck": "tsc --noEmit -p tsconfig.app.json",
++    "verify": "npm run lint && npm run typecheck && npm run test && npm run build"
+   },
+diff --git a/src/App.tsx b/src/App.tsx
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -1,8 +1,9 @@
+ import { useState, useMemo } from 'react';
+ import { CalendarClock, ArrowRight } from 'lucide-react';
+ import { rooms } from './data';
+-import { timeToMinutes, getCurrentMinutes } from './lib/time';
++import { timeToMinutes } from './lib/time';
++import { useCurrentTime } from './lib/useCurrentTime';
+ import { checkAvailabilityFromRoom } from './lib/availability';
+@@ -27,7 +28,7 @@
+   const [startTime, setStartTime] = useState('10:00');
+   const [endTime, setEndTime] = useState('11:00');
+-  const [currentTime, setCurrentTime] = useState(getCurrentMinutes());
++  const [currentTime, setCurrentTime] = useCurrentTime();
+diff --git a/src/lib/useCurrentTime.ts b/src/lib/useCurrentTime.ts
+--- /dev/null
++++ b/src/lib/useCurrentTime.ts
+@@ -0,0 +1,21 @@
++import { useState, useEffect, useCallback } from 'react';
++import { getCurrentMinutes } from './time';
++
++const REFRESH_INTERVAL_MS = 60_000;
++
++export function useCurrentTime(): [number, (value: number) => void] {
++  const [currentTime, setCurrentTime] = useState(getCurrentMinutes);
++
++  useEffect(() => {
++    const id = setInterval(() => {
++      setCurrentTime(getCurrentMinutes());
++    }, REFRESH_INTERVAL_MS);
++    return () => clearInterval(id);
++  }, []);
++
++  const manualSet = useCallback((value: number) => {
++    setCurrentTime(value);
++  }, []);
++
++  return [currentTime, manualSet];
++}
+diff --git a/src/lib/useCurrentTime.test.ts b/src/lib/useCurrentTime.test.ts
+--- /dev/null
++++ b/src/lib/useCurrentTime.test.ts
+@@ -0,0 +1,63 @@
++// @vitest-environment jsdom
++import { test, expect, vi, beforeEach, afterEach } from 'vitest';
++import { renderHook, act } from '@testing-library/react';
++import { useCurrentTime } from './useCurrentTime';
++
++beforeEach(() => {
++  vi.useFakeTimers();
++});
++
++afterEach(() => {
++  vi.useRealTimers();
++});
++
++test('R1: currentTime auto-refreshes after the interval elapses', () => {
++  vi.setSystemTime(new Date(2026, 0, 1, 10, 0));
++  const { result } = renderHook(() => useCurrentTime());
++
++  expect(result.current[0]).toBe(600);
++
++  vi.setSystemTime(new Date(2026, 0, 1, 10, 30));
++  act(() => {
++    vi.advanceTimersByTime(30_000);
++  });
++  expect(result.current[0]).toBe(600);
++
++  vi.setSystemTime(new Date(2026, 0, 1, 10, 31));
++  act(() => {
++    vi.advanceTimersByTime(31_000);
++  });
++  expect(result.current[0]).toBe(631);
++});
++
++test('R1: manual set still works alongside auto-refresh', () => {
++  vi.setSystemTime(new Date(2026, 0, 1, 10, 0));
++  const { result } = renderHook(() => useCurrentTime());
++
++  act(() => {
++    result.current[1](750);
++  });
++  expect(result.current[0]).toBe(750);
++
++  vi.setSystemTime(new Date(2026, 0, 1, 10, 4));
++  act(() => {
++    vi.advanceTimersByTime(60_000);
++  });
++  expect(result.current[0]).toBe(605);
++});
++
++test('R1: interval is cleaned up on unmount', () => {
++  const clearIntervalSpy = vi.spyOn(global, 'clearInterval');
++  vi.setSystemTime(new Date(2026, 0, 1, 10, 0));
++  const { unmount } = renderHook(() => useCurrentTime());
++
++  unmount();
++
++  expect(clearIntervalSpy).toHaveBeenCalled();
++  clearIntervalSpy.mockRestore();
++});
+diff --git a/src/agents-md.test.ts b/src/agents-md.test.ts
+--- /dev/null
++++ b/src/agents-md.test.ts
+@@ -0,0 +1,28 @@
++import { test, expect } from 'vitest';
++import { readFileSync } from 'node:fs';
++import { resolve } from 'node:path';
++import { rooms } from './data';
++
++test('R3: AGENTS.md describes the actual multi-room scope', () => {
++  const agents = readFileSync(resolve(__dirname, '../AGENTS.md'), 'utf-8');
++  expect(agents).not.toMatch(/one room/i);
++  expect(agents).toMatch(/multi-room/i);
++});
++
++test('R3: AGENTS.md documents the F1-F5 filter requirements', () => {
++  const agents = readFileSync(resolve(__dirname, '../AGENTS.md'), 'utf-8');
++  expect(agents).toMatch(/F1/);
++  expect(agents).toMatch(/F2/);
++  expect(agents).toMatch(/F3/);
++  expect(agents).toMatch(/F4/);
++  expect(agents).toMatch(/F5/);
++});
++
++test('R3: the room catalog has more than one room, matching AGENTS.md', () => {
++  expect(rooms.length).toBeGreaterThan(1);
++});
