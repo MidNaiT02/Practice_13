@@ -42,3 +42,20 @@ The codebase has been refactored into distinct concerns for maintainability:
 2. Install the required dependencies:
    ```bash
    npm install
+   ```
+3. Start the development server:
+   ```bash
+   npm run dev
+   ```
+4. To run the full quality gate (lint, typecheck, tests, production build):
+   ```bash
+   npm run verify
+   ```
+
+## Running Tests
+
+To run the full unit test suite (75 tests):
+
+```bash
+npm test
+```
