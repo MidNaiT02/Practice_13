@@ -38,7 +38,7 @@ export function evaluateAvailability(
   if (endMin - startMin > MAX_BOOKING_MINUTES) {
     return {
       available: false,
-      reasons: [`Booking duration cannot exceed ${MAX_BOOKING_MINUTES} minutes.`],
+      reasons: [`Duration exceeds the maximum limit of ${MAX_BOOKING_MINUTES} minutes. Please shorten your booking.`],
     };
   }
 

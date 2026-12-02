@@ -48,10 +48,19 @@ test('AC2: exactly 120 minutes is allowed', () => {
   expect(r.available).toBe(true);
 });
 
-test('AC2: 121 minutes is rejected', () => {
+test('AC2: 121 minutes is rejected with the descriptive duration message', () => {
   const r = evaluateAvailability(720, 841, baseBookings, 540, false);
   expect(r.available).toBe(false);
-  expect(r.reasons[0]).toMatch(/exceed 120/);
+  expect(r.reasons[0]).toMatch(/exceeds the maximum limit of 120 minutes/);
+  expect(r.reasons[0]).toMatch(/shorten your booking/i);
+});
+
+test('AC2: regression — a 121-minute request is unavailable and names the 120-minute limit', () => {
+  const r = evaluateAvailability(540, 661, baseBookings, 530, false);
+  expect(r.available).toBe(false);
+  expect(r.reasons.length).toBe(1);
+  expect(r.reasons[0]).toContain('120 minutes');
+  expect(r.reasons[0]).not.toContain('Invalid duration');
 });
 
 // ---------------------------------------------------------------------------
